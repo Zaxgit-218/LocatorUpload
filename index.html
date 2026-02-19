@@ -1,0 +1,1177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>KCNHS Smart Campus Locator</title>
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
+    
+    <style>
+        :root {
+            --school-blue: #004a99;
+            --golden-accent: #f1c40f;
+            --glass-bg: rgba(255, 255, 255, 0.9);
+            --glass-border: rgba(255, 255, 255, 0.4);
+            --dark-overlay: rgba(0, 20, 40, 0.85);
+            --admin-red: #c0392b;
+            --admin-green: #27ae60;
+            --admin-purple: #8e44ad;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            background: #f0f2f5;
+        }
+
+        #map {
+            width: 100%;
+            height: 100vh;
+            background: #f3f3f3;
+            filter: blur(4px);
+            transition: filter 0.8s ease;
+        }
+
+        #map.active { filter: blur(0px); }
+
+        /* Standby Screen */
+        #standby-screen {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            z-index: 2000;
+            background: var(--dark-overlay);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            color: white; text-align: center;
+            transition: opacity 0.5s ease, visibility 0.5s;
+            cursor: pointer;
+        }
+
+        #standby-screen.hidden { opacity: 0; visibility: hidden; }
+
+        .standby-content h2 { font-size: 48px; margin: 0; font-weight: 700; }
+        .standby-content h3 { font-size: 32px; color: var(--golden-accent); margin: 10px 0 40px 0; font-weight: 300; font-style: italic; }
+
+        .pulse-btn {
+            font-size: 18px; text-transform: uppercase; letter-spacing: 2px;
+            background: rgba(255, 255, 255, 0.1); padding: 15px 40px;
+            border-radius: 50px; border: 1px solid rgba(255, 255, 255, 0.3);
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(1); opacity: 0.8; }
+            50% { transform: scale(1.05); opacity: 1; border-color: var(--golden-accent); }
+            100% { transform: scale(1); opacity: 0.8; }
+        }
+
+        /* UI Overlay Containers */
+        .overlay-container {
+            position: absolute;
+            top: 20px; left: 20px; z-index: 1000;
+            width: 360px; pointer-events: none;
+            opacity: 0; transform: translateX(-50px);
+            transition: all 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+
+        .overlay-container.visible { opacity: 1; transform: translateX(0); pointer-events: auto; }
+
+        /* Destination photo floating island (bottom-left, under main UI) */
+        #dest-photo-island {
+            position: absolute;
+            left: 20px;
+            bottom: 20px;
+            z-index: 1000;
+            width: 320px;
+            max-width: calc(100vw - 40px);
+            opacity: 0;
+            visibility: hidden;
+            transform: translateY(20px);
+            transition: opacity 0.4s ease, transform 0.4s ease, visibility 0.4s;
+            pointer-events: auto;
+        }
+        #dest-photo-island.visible {
+            opacity: 1;
+            visibility: visible;
+            transform: translateY(0);
+        }
+        #dest-photo-island .glass-panel {
+            margin-bottom: 0;
+        }
+        #dest-photo-island .dest-photo-title {
+            font-size: 16px;
+            font-weight: 700;
+            color: var(--school-blue);
+            margin-bottom: 8px;
+        }
+        #dest-photo-island #dest-photo-img {
+            width: 100%;
+            border-radius: 12px;
+            display: block;
+            box-shadow: 0 4px 14px rgba(0,0,0,0.2);
+        }
+        #dest-photo-island .dest-photo-desc {
+            font-size: 13px;
+            color: #444;
+            margin-top: 10px;
+            line-height: 1.4;
+        }
+
+        .glass-panel {
+            background: var(--glass-bg);
+            backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+            border: 1px solid var(--glass-border);
+            border-radius: 20px; padding: 20px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.1);
+            margin-bottom: 15px;
+        }
+
+        .header { display: flex; align-items: center; gap: 12px; margin-bottom: 15px; }
+
+        .school-logo {
+            width: 54px; height: 54px;
+            background: var(--school-blue);
+            border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            color: white; font-weight: bold; font-size: 12px;
+            border: 2px solid var(--golden-accent);
+            cursor: pointer;
+            user-select: none;
+            transition: transform 0.2s;
+        }
+        .school-logo:active { transform: scale(0.9); }
+
+        .title-group h1 { font-size: 18px; margin: 0; color: var(--school-blue); font-weight: 700; }
+        .title-group p { font-size: 12px; margin: 0; color: #666; }
+
+        .search-box { position: relative; margin-bottom: 10px; }
+        input, select, textarea {
+            width: 100%; padding: 12px; border-radius: 12px;
+            border: 1px solid rgba(0,0,0,0.1); font-size: 14px;
+            box-sizing: border-box; outline: none; margin-bottom: 8px;
+            font-family: inherit; background: white;
+        }
+
+        .instruction-text {
+            font-size: 13px; color: #444; line-height: 1.4;
+            padding: 8px 0; border-top: 1px solid rgba(0,0,0,0.05);
+        }
+
+        .building-description {
+            margin-top: 10px;
+            padding: 12px;
+            background: rgba(0, 74, 153, 0.08);
+            border-left: 4px solid var(--school-blue);
+            border-radius: 0 8px 8px 0;
+            font-size: 13px;
+            color: #222;
+            display: none;
+            animation: slideDown 0.3s ease-out;
+        }
+
+        @keyframes slideDown { from { transform: translateY(-10px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+
+        .btn-navigate {
+            width: 100%; padding: 14px; background: var(--school-blue);
+            color: white; border: none; border-radius: 12px;
+            cursor: pointer; font-weight: 600; transition: all 0.2s;
+        }
+        .btn-navigate:hover { background: #003a7a; transform: translateY(-2px); box-shadow: 0 4px 15px rgba(0,74,153,0.3); }
+
+        /* Admin Page Panel */
+        #admin-panel {
+            position: absolute;
+            top: 20px; right: 20px; z-index: 3000;
+            width: 380px; display: none;
+            max-height: 90vh; overflow-y: auto;
+        }
+        #admin-panel.visible { display: block; }
+
+        .admin-header {
+            color: var(--admin-red); font-weight: 800; font-size: 16px;
+            margin-bottom: 15px; display: flex; justify-content: space-between;
+            position: sticky; top: 0; background: inherit; padding-top: 5px;
+        }
+        .admin-section { margin-top: 15px; padding-top: 15px; border-top: 1px solid #ddd; }
+        .admin-label { font-size: 11px; font-weight: 800; text-transform: uppercase; color: #555; margin-bottom: 6px; display: block; }
+        
+        .coord-pill {
+            background: #1a1a1a; color: #00ff00; padding: 10px; border-radius: 10px;
+            font-family: 'Courier New', monospace; font-size: 14px; margin-bottom: 12px;
+            display: block; text-align: center; border: 1px solid #333;
+        }
+
+        .admin-btn {
+            width: 100%; padding: 12px; background: #555; color: white;
+            border: none; border-radius: 10px; cursor: pointer; font-size: 13px;
+            transition: background 0.2s; margin-top: 5px;
+        }
+        .admin-btn.save { background: var(--school-blue); font-weight: bold; }
+        .admin-btn.update { background: var(--admin-green); font-weight: bold; }
+        .admin-btn.mode { background: var(--admin-purple); font-weight: bold; }
+        .admin-btn.undo { background: #e67e22; font-weight: bold; display: none; }
+        .admin-btn:hover { opacity: 0.9; }
+
+        /* Manage List */
+        .location-list {
+            margin-top: 10px;
+            background: white;
+            border-radius: 12px;
+            max-height: 180px;
+            overflow-y: auto;
+            border: 1px solid #eee;
+        }
+        .location-item {
+            padding: 10px 15px;
+            border-bottom: 1px solid #f5f5f5;
+            font-size: 13px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        .location-item:hover { background: #f0f7ff; }
+        .location-item b { color: var(--school-blue); }
+
+        /* Path Animation */
+        .path-animation {
+            stroke-dasharray: 12, 12;
+            animation: dash 0.8s linear infinite;
+        }
+        @keyframes dash { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+
+        /* Draggable Node style */
+        .admin-node-handle {
+            background: white; border: 2px solid var(--admin-purple);
+            border-radius: 50%; display: flex; align-items: center;
+            justify-content: center; font-size: 10px; font-weight: bold;
+            color: var(--admin-purple);
+        }
+
+        /* Kiosk "You Are Here" marker */
+        .kiosk-icon { background: transparent; }
+        .kiosk-icon-inner {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            background: var(--school-blue);
+            border: 4px solid #fff;
+            box-shadow: 0 0 15px rgba(0,0,0,0.6);
+            position: relative;
+        }
+        .kiosk-icon-inner::after {
+            content: "";
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            width: 24px;
+            height: 24px;
+            margin-left: -12px;
+            margin-top: -12px;
+            border-radius: 50%;
+            border: 2px solid var(--golden-accent);
+            animation: kioskPulse 1.8s ease-out infinite;
+        }
+        @keyframes kioskPulse {
+            0% { transform: scale(0.9); opacity: 0.8; }
+            70% { transform: scale(1.4); opacity: 0; }
+            100% { transform: scale(1.4); opacity: 0; }
+        }
+
+        /* Admin PIN overlay */
+        #admin-pin-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.65);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 3500;
+            opacity: 0;
+            visibility: hidden;
+            transition: opacity 0.25s ease, visibility 0.25s ease;
+        }
+        #admin-pin-overlay.visible {
+            opacity: 1;
+            visibility: visible;
+        }
+        .pin-card {
+            width: 320px;
+            max-width: 90vw;
+            background: var(--glass-bg);
+            border-radius: 16px;
+            padding: 20px 20px 16px;
+            box-shadow: 0 18px 45px rgba(0,0,0,0.4);
+            border: 1px solid var(--glass-border);
+        }
+        .pin-card h3 {
+            margin: 0 0 4px 0;
+            font-size: 18px;
+            color: var(--school-blue);
+        }
+        .pin-card p {
+            margin: 0 0 12px 0;
+            font-size: 13px;
+            color: #555;
+        }
+        .pin-input {
+            width: 100%;
+            padding: 10px 12px;
+            border-radius: 10px;
+            border: 1px solid rgba(0,0,0,0.12);
+            font-size: 16px;
+            letter-spacing: 4px;
+            text-align: center;
+            box-sizing: border-box;
+        }
+        .pin-error {
+            min-height: 16px;
+            font-size: 12px;
+            color: var(--admin-red);
+            margin-top: 6px;
+        }
+        .pin-actions {
+            margin-top: 16px;
+            display: flex;
+            justify-content: flex-end;
+            gap: 8px;
+        }
+        .pin-actions button {
+            border-radius: 999px;
+            border: none;
+            padding: 8px 14px;
+            font-size: 13px;
+            cursor: pointer;
+        }
+        .pin-btn-cancel {
+            background: #ececec;
+            color: #555;
+        }
+        .pin-btn-confirm {
+            background: var(--school-blue);
+            color: #fff;
+        }
+
+        /* File upload button styling */
+        .file-upload-label {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 8px 14px;
+            border-radius: 999px;
+            background: var(--school-blue);
+            color: #fff;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            margin: 4px 0 8px 0;
+        }
+        .file-upload-label span {
+            pointer-events: none;
+        }
+
+    </style>
+</head>
+<body>
+
+    <!-- Standby Screen -->
+    <div id="standby-screen" onclick="exitStandby()">
+        <div class="standby-content">
+            <h2>Looking for something?</h2>
+            <h3>May hinahanap ka ba?</h3>
+            <div class="pulse-btn">Touch here to begin</div>
+        </div>
+    </div>
+
+    <!-- Admin PIN Overlay -->
+    <div id="admin-pin-overlay" onclick="maybeClosePinOverlay(event)">
+        <div class="pin-card" onclick="event.stopPropagation()">
+            <h3>Admin Access</h3>
+            <p>Enter admin PIN to open calibration tools.</p>
+            <input type="password" id="admin-pin-input" class="pin-input" maxlength="6" inputmode="numeric" autocomplete="off">
+            <div id="admin-pin-error" class="pin-error"></div>
+            <div class="pin-actions">
+                <button class="pin-btn-cancel" onclick="hideAdminPinOverlay()">Cancel</button>
+                <button class="pin-btn-confirm" onclick="submitAdminPin()">Unlock</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Global Status / System Messages -->
+    <div id="status-bar" style="position:fixed; left:50%; bottom:20px; transform:translateX(-50%); min-width:260px; max-width:420px; padding:10px 16px; border-radius:999px; font-size:13px; font-weight:500; text-align:center; color:#fff; background:rgba(0,0,0,0.75); box-shadow:0 6px 20px rgba(0,0,0,0.35); z-index:4000; opacity:0; pointer-events:none; transition:opacity 0.3s ease, transform 0.3s ease;">
+    </div>
+
+    <!-- Main Navigation UI -->
+    <div class="overlay-container" id="main-ui">
+        <div class="glass-panel">
+            <div class="header">
+                <div class="school-logo" id="logo-trigger" title="Long press 3s for Admin">KCNHS</div>
+                <div class="title-group">
+                    <h1>Campus Locator</h1>
+                    <p>Digital Kiosk Wayfinding</p>
+                </div>
+            </div>
+
+            <div class="search-box">
+                <input type="text" id="dest-input" list="locations" placeholder="Search a building or room..." inputmode="text" autocomplete="off">
+                <datalist id="locations"></datalist>
+                
+                <div class="instruction-text" id="instruction-text">
+                    Select a destination and click <b>Start Navigation</b>.
+                </div>
+
+                <button class="btn-navigate" onclick="startNavigation()">
+                    <span>Start Navigation</span>
+                </button>
+
+                <div id="building-desc-box" class="building-description"></div>
+            </div>
+            
+            <div style="text-align: center; margin-top: 12px;">
+                <button onclick="enterStandby()" style="background:none; border:none; color:var(--school-blue); text-decoration:underline; font-size:11px; cursor:pointer; opacity: 0.7;">Reset View</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Destination photo floating island (bottom-left, shown when navigating to a place with a photo) -->
+    <div id="dest-photo-island">
+        <div class="glass-panel">
+            <div id="dest-photo-title" class="dest-photo-title"></div>
+            <img id="dest-photo-img" alt="" style="display:none;">
+            <div id="dest-photo-desc" class="dest-photo-desc" style="display:none;"></div>
+        </div>
+    </div>
+
+    <!-- Admin Panel -->
+    <div id="admin-panel" class="glass-panel">
+        <div class="admin-header">
+            <span>ADMIN CALIBRATION</span>
+            <button onclick="closeAdmin()" style="border:none; background:none; cursor:pointer; color:#999; font-size: 24px;">✕</button>
+        </div>
+        
+        <div class="admin-section">
+            <span class="admin-label">Coordinate Capture</span>
+            <span id="coord-display" class="coord-pill">[0, 0]</span>
+            <button class="admin-btn mode" id="path-mode-btn" onclick="togglePathMode()">Enable Path Builder Mode</button>
+            <button class="admin-btn undo" id="path-undo-btn" onclick="undoLastJunction()">Undo Last Junction</button>
+            <p style="font-size: 10px; color: #666; margin-top: 5px;">*Path mode lets you click to add junctions and drag lines to build routes.</p>
+        </div>
+
+        <div class="admin-section">
+            <span class="admin-label">Quick Selection</span>
+            <div class="location-list" id="admin-manage-list"></div>
+        </div>
+
+        <div class="admin-section" id="admin-form-container">
+            <span class="admin-label" id="form-title">Building / Section Data</span>
+            <input type="text" id="admin-dest-name" placeholder="Name (e.g. Grade 10-A)">
+            <textarea id="admin-dest-desc" placeholder="Details (e.g. 2nd Floor, Left Wing)" rows="2"></textarea>
+            <span class="admin-label">Location Photo</span>
+            <label class="file-upload-label">
+                <span>Upload Image</span>
+                <input type="file" id="admin-dest-image" accept="image/*" style="display:none;">
+            </label>
+            <div id="admin-image-preview-container" style="display:none; margin:6px 0 10px 0;">
+                <img id="admin-image-preview" src="" alt="Preview" style="max-width:100%; border-radius:10px; box-shadow:0 4px 14px rgba(0,0,0,0.25);">
+            </div>
+            <input type="text" id="admin-dest-path" placeholder="Path Sequence (e.g. j1, j2, j3)">
+            
+            <div id="admin-action-btns">
+                <button class="admin-btn save" onclick="adminAddDest()">Save New Place</button>
+            </div>
+            <button class="admin-btn" style="background:#eee; color:#333;" onclick="resetAdminForm()">Clear Fields</button>
+        </div>
+
+        <div class="admin-section" style="border:none;">
+            <button class="admin-btn" onclick="exportData()">Export Data to Console</button>
+            <button class="admin-btn" style="margin-top:6px; background:#6c5ce7;" onclick="openImportPanel()">Import from JSON</button>
+            <div id="admin-import-panel" style="display:none; margin-top:8px;">
+                <span class="admin-label">Paste JSON Snapshot</span>
+                <textarea id="admin-import-text" rows="5" placeholder='Paste the CAMPUS_DATA_EXPORT JSON here...'></textarea>
+                <button class="admin-btn save" style="margin-top:4px;" onclick="applyImportJson()">Apply Import</button>
+                <button class="admin-btn" style="background:#eee; color:#333; margin-top:4px;" onclick="cancelImportJson()">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <script>
+        // --- DATA STORE (loaded from backend) ---
+        const ADMIN_PIN = '1234';
+
+        let campusData = {
+            kiosk: [75, 503], // kiosk "You Are Here" coordinate
+            nodes: {},
+            destinations: {}
+        };
+
+        let currentPathLayer = null;
+        let destMarkerLayer = null;
+        let adminMarker = null;
+        let lastClickedCoord = [0, 0];
+        let editingKey = null;
+        let idleTimer;
+        let statusTimeoutId = null;
+        let currentEditingImageUrl = "";
+
+        function showStatus(message, type = 'info', timeout = 3000) {
+            const bar = document.getElementById('status-bar');
+            if (!bar) return;
+
+            bar.textContent = message;
+
+            let bg = 'rgba(0,0,0,0.75)';
+            if (type === 'success') bg = 'rgba(39, 174, 96, 0.95)';
+            else if (type === 'error') bg = 'rgba(192, 57, 43, 0.95)';
+            else if (type === 'info') bg = 'rgba(0, 74, 153, 0.95)';
+
+            bar.style.background = bg;
+            bar.style.opacity = '1';
+            bar.style.transform = 'translateX(-50%) translateY(0)';
+
+            if (statusTimeoutId) clearTimeout(statusTimeoutId);
+            if (timeout > 0) {
+                statusTimeoutId = setTimeout(() => {
+                    bar.style.opacity = '0';
+                    bar.style.transform = 'translateX(-50%) translateY(8px)';
+                }, timeout);
+            }
+        }
+
+        async function loadCampusData() {
+            try {
+                const res = await fetch('/api/data');
+                if (!res.ok) throw new Error('Failed to load campus data');
+                const data = await res.json();
+
+                campusData.nodes = {};
+                (data.nodes || []).forEach(node => {
+                    if (!node.nodeId || !Array.isArray(node.coords)) return;
+                    campusData.nodes[node.nodeId] = node.coords;
+                });
+
+                campusData.destinations = {};
+                (data.destinations || []).forEach(dest => {
+                    if (!dest.name || !Array.isArray(dest.coords)) return;
+                    campusData.destinations[dest.name] = {
+                        coords: dest.coords,
+                        description: dest.description || "",
+                        path: Array.isArray(dest.path) ? dest.path : [],
+                        imageUrl: dest.imageUrl || ""
+                    };
+                });
+
+                refreshLists();
+            } catch (err) {
+                console.error('Error loading campus data from server:', err);
+            }
+        }
+
+        async function saveCampusDataToServer() {
+            try {
+                const nodesArray = Object.entries(campusData.nodes).map(([nodeId, coords]) => ({
+                    nodeId,
+                    coords
+                }));
+
+                const destinationsArray = Object.entries(campusData.destinations).map(([name, dest]) => ({
+                    name,
+                    description: dest.description || "",
+                    coords: dest.coords,
+                    path: dest.path || [],
+                    imageUrl: dest.imageUrl || ""
+                }));
+
+                const res = await fetch('/api/data', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ nodes: nodesArray, destinations: destinationsArray })
+                });
+
+                if (!res.ok) throw new Error('Failed to save campus data');
+                await res.json();
+                showStatus("Data saved successfully.", "success");
+            } catch (err) {
+                console.error('Error saving campus data to server:', err);
+                showStatus("Failed to save to server.", "error");
+            }
+        }
+
+        // Path Builder State
+        let pathMode = false;
+        let tempPathNodes = []; // [{id, marker}]
+        let tempPathPolyline = null;
+
+        // --- MAP SETUP ---
+        const map = L.map('map', {
+            crs: L.CRS.Simple,
+            minZoom: -1,
+            maxZoom: 2,
+            zoomControl: false
+        });
+
+        const bounds = [[0, 0], [1000, 1500]];
+        L.imageOverlay('Map.png', bounds).addTo(map);
+        map.fitBounds(bounds);
+
+        function resetMapView() {
+            map.fitBounds(bounds);
+        }
+
+        const kioskIcon = L.divIcon({
+            className: 'kiosk-icon',
+            html: `<div class="kiosk-icon-inner"></div>`,
+            iconSize: [24, 24],
+            iconAnchor: [12, 12]
+        });
+        L.marker(campusData.kiosk, { icon: kioskIcon }).addTo(map).bindPopup("<b>You are here</b>");
+
+        // --- REFRESH INTERFACE ---
+        function refreshLists() {
+            const datalist = document.getElementById('locations');
+            const manageList = document.getElementById('admin-manage-list');
+            
+            datalist.innerHTML = "";
+            manageList.innerHTML = "";
+
+            Object.keys(campusData.destinations).sort().forEach(name => {
+                let opt = document.createElement('option');
+                opt.value = name;
+                datalist.appendChild(opt);
+
+                let item = document.createElement('div');
+                item.className = 'location-item';
+                item.innerHTML = `<span><b>${name}</b></span> <span style="color:#666; font-size:11px;">Edit</span>`;
+                item.onclick = (e) => { e.stopPropagation(); loadForEdit(name); };
+                manageList.appendChild(item);
+            });
+        }
+
+        // --- PATH BUILDER FUNCTIONS ---
+        function togglePathMode() {
+            pathMode = !pathMode;
+            const btn = document.getElementById('path-mode-btn');
+            const undoBtn = document.getElementById('path-undo-btn');
+            
+            if (pathMode) {
+                btn.innerText = "EXIT Path Builder (Clear)";
+                btn.style.background = "#c0392b";
+                undoBtn.style.display = "block";
+                
+                tempPathNodes = [];
+                if (tempPathPolyline) map.removeLayer(tempPathPolyline);
+                tempPathPolyline = L.polyline([], {color: 'var(--admin-purple)', weight: 3, dashArray: '5,5'}).addTo(map);
+            } else {
+                btn.innerText = "Enable Path Builder Mode";
+                btn.style.background = "var(--admin-purple)";
+                undoBtn.style.display = "none";
+                clearPathBuilder();
+            }
+        }
+
+        function clearPathBuilder() {
+            tempPathNodes.forEach(node => {
+                // Remove visual markers for this editing session,
+                // but keep node coordinates in campusData.nodes so
+                // saved paths can still use these junctions.
+                map.removeLayer(node.marker);
+            });
+            if (tempPathPolyline) map.removeLayer(tempPathPolyline);
+            tempPathNodes = [];
+            tempPathPolyline = null;
+            document.getElementById('admin-dest-path').value = "";
+        }
+
+        function undoLastJunction() {
+            if (tempPathNodes.length === 0) return;
+            
+            const lastNode = tempPathNodes.pop();
+            map.removeLayer(lastNode.marker);
+            delete campusData.nodes[lastNode.id];
+            
+            updatePathLine();
+        }
+
+        function updatePathLine() {
+            if (!tempPathPolyline) return;
+            const latlngs = tempPathNodes.map(node => node.marker.getLatLng());
+            tempPathPolyline.setLatLngs(latlngs);
+            
+            // Sync current sequence to path input field
+            const sequence = tempPathNodes.map(n => n.id).join(', ');
+            document.getElementById('admin-dest-path').value = sequence;
+        }
+
+        function addJunctionToPath(latlng) {
+            // Create a unique ID for this node session
+            const nodeId = 'j' + (Object.keys(campusData.nodes).length + 1);
+            
+            const handleIcon = L.divIcon({
+                className: 'admin-node-handle',
+                html: tempPathNodes.length + 1,
+                iconSize: [24, 24]
+            });
+
+            const marker = L.marker(latlng, {
+                icon: handleIcon,
+                draggable: true
+            }).addTo(map);
+
+            marker.on('drag', updatePathLine);
+            marker.on('dragend', () => {
+                const pos = marker.getLatLng();
+                campusData.nodes[nodeId] = [pos.lat, pos.lng];
+            });
+
+            tempPathNodes.push({ id: nodeId, marker: marker });
+            campusData.nodes[nodeId] = [latlng.lat, latlng.lng];
+            updatePathLine();
+        }
+
+        // --- NAVIGATION LOGIC ---
+        function startNavigation() {
+            const rawName = document.getElementById('dest-input').value.trim();
+            const destKey = Object.keys(campusData.destinations).find(
+                k => k.toLowerCase() === rawName.toLowerCase()
+            );
+            const dest = destKey ? campusData.destinations[destKey] : null;
+            const name = destKey || rawName;
+            const descBox = document.getElementById('building-desc-box');
+
+            if (!dest) return;
+
+            if (currentPathLayer) map.removeLayer(currentPathLayer);
+            if (destMarkerLayer) map.removeLayer(destMarkerLayer);
+
+            // Build full route: kiosk -> each junction node -> destination
+            const junctionCoords = (dest.path || []).map(id => campusData.nodes[id]).filter(Boolean);
+            const fullRoute = [campusData.kiosk, ...junctionCoords, dest.coords];
+
+            currentPathLayer = L.polyline(fullRoute, {
+                color: 'var(--golden-accent)', weight: 6, opacity: 0.9,
+                dashArray: '12, 12', className: 'path-animation'
+            }).addTo(map);
+
+            destMarkerLayer = L.marker(dest.coords).addTo(map).bindPopup(`<b>${name}</b>`).openPopup();
+            map.flyTo(dest.coords, 0.5, { duration: 1.5 });
+
+            // Show uploaded photo in bottom-left floating island when present
+            const photoIsland = document.getElementById('dest-photo-island');
+            const photoTitle = document.getElementById('dest-photo-title');
+            const photoImg = document.getElementById('dest-photo-img');
+            const photoDesc = document.getElementById('dest-photo-desc');
+
+            if (dest.imageUrl && photoIsland && photoTitle && photoImg && photoDesc) {
+                photoTitle.textContent = name;
+                photoImg.src = dest.imageUrl;
+                photoImg.alt = name;
+                photoImg.style.display = 'block';
+                if (dest.description) {
+                    photoDesc.textContent = dest.description;
+                    photoDesc.style.display = 'block';
+                } else {
+                    photoDesc.style.display = 'none';
+                }
+                photoIsland.classList.add('visible');
+                descBox.innerHTML = "";
+                descBox.style.display = 'none';
+            } else {
+                if (photoIsland) photoIsland.classList.remove('visible');
+                photoImg.style.display = 'none';
+                let infoHtml = "";
+                if (dest.description) {
+                    infoHtml += `<strong>Room Information:</strong><br>${dest.description}`;
+                }
+                descBox.innerHTML = infoHtml;
+                descBox.style.display = infoHtml ? 'block' : 'none';
+            }
+        }
+
+        // --- ADMIN SYSTEM ---
+        function loadForEdit(name) {
+            editingKey = name;
+            const dest = campusData.destinations[name];
+            document.getElementById('form-title').innerText = "Updating: " + name;
+            document.getElementById('admin-dest-name').value = name;
+            document.getElementById('admin-dest-desc').value = dest.description || "";
+            currentEditingImageUrl = dest.imageUrl || "";
+            const imgInput = document.getElementById('admin-dest-image');
+            const previewImg = document.getElementById('admin-image-preview');
+            const previewWrap = document.getElementById('admin-image-preview-container');
+            if (previewImg && previewWrap) {
+                if (currentEditingImageUrl) {
+                    previewImg.src = currentEditingImageUrl;
+                    previewWrap.style.display = 'block';
+                } else {
+                    previewImg.src = '';
+                    previewWrap.style.display = 'none';
+                }
+            }
+            if (imgInput) {
+                imgInput.value = "";
+            }
+            document.getElementById('admin-dest-path').value = dest.path.join(', ');
+            
+            lastClickedCoord = [...dest.coords];
+            updateCoordDisplay(lastClickedCoord);
+            
+            document.getElementById('admin-action-btns').innerHTML = `
+                <button class="admin-btn update" onclick="adminAddDest(true)">Update Location</button>
+                <button class="admin-btn" style="background:#c0392b; margin-top:5px;" onclick="deleteLocation('${name}')">Delete</button>
+            `;
+            
+            map.flyTo(dest.coords, 1);
+            placeAdminMarker(dest.coords);
+        }
+
+        function resetAdminForm() {
+            editingKey = null;
+            document.getElementById('form-title').innerText = "Add New Destination";
+            document.getElementById('admin-dest-name').value = "";
+            document.getElementById('admin-dest-desc').value = "";
+            const imgInput = document.getElementById('admin-dest-image');
+            const previewImg = document.getElementById('admin-image-preview');
+            const previewWrap = document.getElementById('admin-image-preview-container');
+            currentEditingImageUrl = "";
+            if (imgInput) imgInput.value = "";
+            if (previewImg && previewWrap) {
+                previewImg.src = '';
+                previewWrap.style.display = 'none';
+            }
+            document.getElementById('admin-dest-path').value = "";
+            document.getElementById('admin-action-btns').innerHTML = `
+                <button class="admin-btn save" onclick="adminAddDest()">Save New Location</button>
+            `;
+            if (adminMarker) map.removeLayer(adminMarker);
+        }
+
+        async function adminAddDest(isUpdate = false) {
+            const name = document.getElementById('admin-dest-name').value;
+            const desc = document.getElementById('admin-dest-desc').value;
+            const imageInput = document.getElementById('admin-dest-image');
+            const pathInput = document.getElementById('admin-dest-path').value;
+            
+            if (!name) return alert("Please enter a name.");
+
+            if (isUpdate && editingKey && editingKey !== name) {
+                delete campusData.destinations[editingKey];
+            }
+
+            let finalImageUrl = currentEditingImageUrl || "";
+
+            // If a new image file was selected, upload it first
+            if (imageInput && imageInput.files && imageInput.files[0]) {
+                try {
+                    const fd = new FormData();
+                    fd.append('image', imageInput.files[0]);
+                    const uploadRes = await fetch('/api/upload', {
+                        method: 'POST',
+                        body: fd
+                    });
+                    if (!uploadRes.ok) {
+                        const txt = await uploadRes.text();
+                        console.error('Image upload failed. Status:', uploadRes.status, txt);
+                        throw new Error('Upload failed with status ' + uploadRes.status);
+                    }
+                    const uploadData = await uploadRes.json();
+                    finalImageUrl = uploadData.url || finalImageUrl;
+                } catch (e) {
+                    console.error('Image upload failed:', e);
+                    showStatus('Image upload failed (see console). Saving without image.', 'error');
+                    // continue saving destination without blocking
+                }
+            }
+
+            campusData.destinations[name] = {
+                coords: [...lastClickedCoord],
+                description: desc,
+                imageUrl: finalImageUrl || "",
+                // If no path was defined, default to an empty array.
+                // Navigation will then draw a straight line from the kiosk.
+                path: pathInput
+                    ? pathInput.split(',').map(s => s.trim()).filter(Boolean)
+                    : []
+            };
+
+            refreshLists();
+            resetAdminForm();
+            if (pathMode) togglePathMode(); 
+            await saveCampusDataToServer();
+        }
+
+        async function deleteLocation(name) {
+            if (confirm(`Delete ${name}?`)) {
+                delete campusData.destinations[name];
+                refreshLists();
+                resetAdminForm();
+                await saveCampusDataToServer();
+                showStatus(`"${name}" deleted.`, "info");
+            }
+        }
+
+        function placeAdminMarker(latlng) {
+            if (adminMarker) map.removeLayer(adminMarker);
+            adminMarker = L.circleMarker(latlng, {
+                radius: 10, color: 'red', weight: 2, fillOpacity: 0.5
+            }).addTo(map);
+        }
+
+        function updateCoordDisplay(coords) {
+            document.getElementById('coord-display').innerText = `[${Math.round(coords[0])}, ${Math.round(coords[1])}]`;
+        }
+
+        // --- MAP CLICK HANDLER ---
+        map.on('click', function(e) {
+            const y = e.latlng.lat;
+            const x = e.latlng.lng;
+            lastClickedCoord = [y, x];
+            
+            if (document.getElementById('admin-panel').classList.contains('visible')) {
+                if (pathMode) {
+                    addJunctionToPath(e.latlng);
+                } else {
+                    updateCoordDisplay(lastClickedCoord);
+                    placeAdminMarker(e.latlng);
+                }
+            }
+            resetIdleTimer();
+        });
+
+        // --- AUTH & PANEL CONTROL ---
+        let logoPressTimer;
+        let logoPressActive = false;
+        const logo = document.getElementById('logo-trigger');
+
+        function openAdminPanel() {
+            document.getElementById('admin-panel').classList.add('visible');
+            logo.style.borderColor = "#c0392b";
+            resetIdleTimer();
+        }
+
+        function showAdminPinOverlay() {
+            const overlay = document.getElementById('admin-pin-overlay');
+            const input = document.getElementById('admin-pin-input');
+            const err = document.getElementById('admin-pin-error');
+            if (!overlay || !input || !err) return;
+            err.textContent = "";
+            input.value = "";
+            overlay.classList.add('visible');
+            setTimeout(() => input.focus(), 50);
+        }
+
+        function hideAdminPinOverlay() {
+            const overlay = document.getElementById('admin-pin-overlay');
+            if (!overlay) return;
+            overlay.classList.remove('visible');
+        }
+
+        function maybeClosePinOverlay(e) {
+            // Click on dark background closes overlay
+            hideAdminPinOverlay();
+        }
+
+        function submitAdminPin() {
+            const input = document.getElementById('admin-pin-input');
+            const err = document.getElementById('admin-pin-error');
+            if (!input || !err) return;
+
+            const pin = input.value.trim();
+            if (pin === ADMIN_PIN) {
+                hideAdminPinOverlay();
+                openAdminPanel();
+                showStatus("Admin panel unlocked.", "success");
+            } else {
+                err.textContent = "Incorrect PIN. Please try again.";
+            }
+        }
+
+        function startLogoPressTimer() {
+            if (logoPressActive) return;
+            logoPressActive = true;
+            logoPressTimer = setTimeout(() => {
+                logoPressActive = false;
+                showAdminPinOverlay();
+            }, 3000);
+        }
+
+        function clearLogoPressTimer() {
+            logoPressActive = false;
+            clearTimeout(logoPressTimer);
+        }
+
+        logo.addEventListener('mousedown', startLogoPressTimer);
+        logo.addEventListener('mouseup', clearLogoPressTimer);
+        logo.addEventListener('mouseleave', clearLogoPressTimer);
+
+        logo.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            startLogoPressTimer();
+        });
+        logo.addEventListener('touchend', (e) => {
+            e.preventDefault();
+            clearLogoPressTimer();
+        });
+        logo.addEventListener('touchcancel', (e) => {
+            e.preventDefault();
+            clearLogoPressTimer();
+        });
+
+        function closeAdmin() {
+            document.getElementById('admin-panel').classList.remove('visible');
+            logo.style.borderColor = "var(--golden-accent)";
+            if (adminMarker) map.removeLayer(adminMarker);
+            if (pathMode) togglePathMode();
+        }
+
+        function exitStandby() {
+            document.getElementById('standby-screen').classList.add('hidden');
+            document.getElementById('map').classList.add('active');
+            document.getElementById('main-ui').classList.add('visible');
+            resetIdleTimer();
+        }
+
+        function enterStandby() {
+            document.getElementById('standby-screen').classList.remove('hidden');
+            document.getElementById('map').classList.remove('active');
+            document.getElementById('main-ui').classList.remove('visible');
+            closeAdmin();
+            if (currentPathLayer) map.removeLayer(currentPathLayer);
+            if (destMarkerLayer) map.removeLayer(destMarkerLayer);
+            document.getElementById('dest-input').value = "";
+            document.getElementById('building-desc-box').style.display = 'none';
+            const photoIsland = document.getElementById('dest-photo-island');
+            if (photoIsland) photoIsland.classList.remove('visible');
+            resetMapView();
+        }
+
+        function resetIdleTimer() {
+            clearTimeout(idleTimer);
+            if (!document.getElementById('admin-panel').classList.contains('visible')) {
+                idleTimer = setTimeout(enterStandby, 120000);
+            }
+        }
+
+        function exportData() {
+            console.log("CAMPUS_DATA_EXPORT:");
+            console.log(JSON.stringify(campusData, null, 2));
+            showStatus("Data logged to browser console (F12).", "info");
+        }
+
+        function openImportPanel() {
+            const panel = document.getElementById('admin-import-panel');
+            const textarea = document.getElementById('admin-import-text');
+            if (!panel || !textarea) return;
+            panel.style.display = 'block';
+            textarea.value = '';
+        }
+
+        function cancelImportJson() {
+            const panel = document.getElementById('admin-import-panel');
+            const textarea = document.getElementById('admin-import-text');
+            if (panel) panel.style.display = 'none';
+            if (textarea) textarea.value = '';
+        }
+
+        async function applyImportJson() {
+            const textarea = document.getElementById('admin-import-text');
+            if (!textarea) return;
+            let raw = textarea.value.trim();
+            if (!raw) {
+                showStatus("Please paste JSON to import.", "error");
+                return;
+            }
+
+            let snapshot;
+            try {
+                // Be forgiving: allow extra text around the JSON (like labels)
+                let text = raw;
+                if (!text.startsWith('{')) {
+                    const firstBrace = text.indexOf('{');
+                    const lastBrace = text.lastIndexOf('}');
+                    if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+                        text = text.slice(firstBrace, lastBrace + 1);
+                    }
+                }
+                snapshot = JSON.parse(text);
+            } catch (e) {
+                console.error('Import JSON parse error:', e);
+                showStatus("Invalid JSON. Please check and try again.", "error");
+                return;
+            }
+
+            // Apply snapshot structure like the CAMPUS_DATA_EXPORT you logged earlier
+            try {
+                if (Array.isArray(snapshot.kiosk) && snapshot.kiosk.length === 2) {
+                    campusData.kiosk = snapshot.kiosk;
+                }
+
+                campusData.nodes = {};
+                if (snapshot.nodes && typeof snapshot.nodes === 'object') {
+                    Object.entries(snapshot.nodes).forEach(([nodeId, coords]) => {
+                        if (Array.isArray(coords) && coords.length === 2) {
+                            campusData.nodes[nodeId] = coords;
+                        }
+                    });
+                }
+
+                campusData.destinations = {};
+                if (snapshot.destinations && typeof snapshot.destinations === 'object') {
+                    Object.entries(snapshot.destinations).forEach(([name, dest]) => {
+                        if (!dest || !Array.isArray(dest.coords)) return;
+                        campusData.destinations[name] = {
+                            coords: dest.coords,
+                            description: dest.description || "",
+                            path: Array.isArray(dest.path) ? dest.path : [],
+                            imageUrl: dest.imageUrl || ""
+                        };
+                    });
+                }
+
+                refreshLists();
+                resetAdminForm();
+                cancelImportJson();
+                await saveCampusDataToServer();
+                showStatus("JSON imported and saved.", "success");
+            } catch (e) {
+                console.error('Error applying imported JSON:', e);
+                showStatus("Failed to apply imported JSON.", "error");
+            }
+        }
+
+        // Initial Launch
+        loadCampusData();
+        window.addEventListener('click', resetIdleTimer);
+        window.addEventListener('touchstart', resetIdleTimer);
+
+        // Preview image when admin selects a file
+        (function setupImagePreview() {
+            const input = document.getElementById('admin-dest-image');
+            const previewImg = document.getElementById('admin-image-preview');
+            const previewWrap = document.getElementById('admin-image-preview-container');
+            if (!input || !previewImg || !previewWrap) return;
+            input.addEventListener('change', () => {
+                if (input.files && input.files[0]) {
+                    const file = input.files[0];
+                    const url = URL.createObjectURL(file);
+                    previewImg.src = url;
+                    previewWrap.style.display = 'block';
+                } else {
+                    previewImg.src = '';
+                    previewWrap.style.display = 'none';
+                }
+            });
+        })();
+
+    </script>
+</body>
+</html>
